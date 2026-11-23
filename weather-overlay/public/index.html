@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bridgeview Harbour Weather Overlay</title>
+<meta name="description" content="Lake Champlain weather, lake forecast and Davis station conditions for the Bridgeview Harbour Marina webcam overlay.">
+<style>
+  /*
+   * Overlay panel for the CamOverlay "HTML Overlay" widget.
+   * Everything scales from the viewport (the Width/Height you set in CamOverlay):
+   * 1rem = viewport width / 22, capped so a short viewport still fits.
+   * No web fonts, images or animation — the camera screenshots this page.
+   */
+  :root {
+    --bg: rgba(6, 15, 27, 0.80);
+    --fg: #ffffff;
+    --muted: rgba(255, 255, 255, 0.66);
+    --faint: rgba(255, 255, 255, 0.40);
+    --accent: #f6a11f;
+    --line: rgba(255, 255, 255, 0.14);
+    --warn-bg: rgba(246, 161, 31, 0.22);
+    --danger-bg: rgba(226, 64, 64, 0.30);
+    --radius: 0px; /* set to e.g. 18px if the overlay is composited with transparency */
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { font-size: min(calc(100vw / 22), calc(100vh / 30.5)); background: transparent; }
+  body {
+    background: transparent;
+    color: var(--fg);
+    font-family: "Inter", "Roboto", "Helvetica Neue", Helvetica, Arial, "Liberation Sans", "DejaVu Sans", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.2;
+    overflow: hidden;
+  }
+  .panel {
+    width: 100vw; height: 100vh;
+    background: var(--bg);
+    border-radius: var(--radius);
+    display: flex; flex-direction: column;
+    padding: 0.75rem 1rem 0.7rem;
+    overflow: hidden;
+  }
+  .panel > * + * { border-top: 1px solid var(--line); }
+  section, header, footer { padding: 0.6rem 0; }
+  .label { font-size: 0.5rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .unit { font-size: 0.55em; color: var(--muted); margin-left: 0.1em; font-weight: 500; }
+  .na { color: var(--faint); }
+
+  /* header */
+  header { padding-top: 0.15rem; }
+  .brand { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); }
+  .sub { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.58rem; color: var(--muted); margin-top: 0.12rem; }
+  .sub .stale { color: #ffb4b4; }
+
+  /* alerts */
+  .alerts { padding: 0; border-top: 0 !important; }
+  .alert {
+    margin-top: 0.5rem; padding: 0.4rem 0.6rem;
+    background: var(--warn-bg); border-left: 0.22rem solid var(--accent); border-radius: 0.2rem;
+    font-size: 0.6rem; font-weight: 600; line-height: 1.25;
+  }
+  .alert.danger { background: var(--danger-bg); border-left-color: #ff6b6b; }
+  .alert small { display: block; font-weight: 400; color: var(--muted); }
+
+  /* current conditions */
+  .now { display: grid; grid-template-columns: 3.3rem 1fr auto; column-gap: 0.7rem; align-items: center; }
+  .now-icon { width: 3.3rem; height: 3.3rem; display: block; }
+  .temp { font-size: 3rem; font-weight: 700; line-height: 1; letter-spacing: -0.02em; }
+  .temp .unit { font-size: 0.4em; vertical-align: top; margin-left: 0.05em; }
+  .cond { font-size: 0.8rem; font-weight: 500; margin-top: 0.15rem; color: var(--fg); }
+  .now-meta { text-align: right; font-size: 0.62rem; line-height: 1.55; }
+  .now-meta .k { color: var(--muted); margin-right: 0.25em; }
+
+  /* wind + pressure */
+  .wind { display: grid; grid-template-columns: 3.4rem 1fr auto; column-gap: 0.75rem; align-items: center; }
+  .compass { width: 3.4rem; height: 3.4rem; display: block; }
+  .compass .ring { fill: none; stroke: rgba(255,255,255,0.28); stroke-width: 2; }
+  .compass .tick { stroke: rgba(255,255,255,0.45); stroke-width: 2.5; }
+  .compass text { fill: rgba(255,255,255,0.75); font-size: 13px; font-weight: 700; text-anchor: middle; }
+  .compass .arrow { fill: var(--accent); }
+  .compass .hub { fill: var(--fg); }
+  .wind-val { font-size: 1.55rem; font-weight: 700; line-height: 1; }
+  .wind-val .dir { color: var(--accent); margin-right: 0.15em; }
+  .wind-sub { font-size: 0.6rem; color: var(--muted); margin-top: 0.22rem; }
+  .wind-sub b { color: var(--fg); font-weight: 600; }
+  .stats { text-align: right; display: grid; row-gap: 0.35rem; }
+  .stats .v { font-size: 0.9rem; font-weight: 600; line-height: 1.1; }
+  .trend { display: inline-block; width: 0.55rem; height: 0.55rem; vertical-align: -0.02em; margin-left: 0.1em; }
+  .trend.up polygon { fill: #8ee3a1; }
+  .trend.down polygon { fill: #ff9d9d; }
+  .trend.steady polygon { fill: var(--muted); }
+
+  /* lake */
+  .sec-title { font-size: 0.55rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); font-weight: 700; margin-bottom: 0.4rem; }
+  .lake-grid { display: grid; grid-template-columns: 1fr 1fr 1.25fr; column-gap: 0.6rem; }
+  .lake-grid .v { font-size: 0.95rem; font-weight: 600; line-height: 1.15; margin-top: 0.1rem; }
+  .lake-grid .v.small { font-size: 0.72rem; font-weight: 600; }
+  .lake-fc { margin-top: 0.45rem; display: grid; row-gap: 0.25rem; font-size: 0.58rem; line-height: 1.3; }
+  .lake-fc .row { display: grid; grid-template-columns: 4.8rem 1fr; column-gap: 0.4rem; }
+  .lake-fc .when { color: var(--accent); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+  .lake-fc .what b { font-weight: 600; }
+  .lake-fc .what span { color: var(--muted); }
+
+  /* forecast */
+  .days { display: grid; grid-template-columns: repeat(4, 1fr); column-gap: 0.4rem; }
+  .day { text-align: center; }
+  .day .dname { font-size: 0.56rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .day svg { width: 2rem; height: 2rem; display: block; margin: 0.15rem auto 0.1rem; }
+  .day .hilo { font-size: 0.78rem; font-weight: 700; }
+  .day .hilo .lo { color: var(--muted); font-weight: 500; }
+  .day .dwind { font-size: 0.5rem; color: var(--muted); margin-top: 0.12rem; white-space: nowrap; }
+  .day .pop { font-size: 0.5rem; color: #9fd3ff; margin-top: 0.05rem; }
+  .day .pop svg { display: inline-block; width: 0.55rem; height: 0.55rem; margin: 0 0.15em 0 0; vertical-align: -0.05em; }
+  .day .pop.zero { visibility: hidden; }
+
+  /* footer */
+  footer { margin-top: auto; display: flex; justify-content: space-between; align-items: center; font-size: 0.55rem; color: var(--muted); padding-bottom: 0; }
+  footer svg { width: 0.75rem; height: 0.75rem; vertical-align: -0.15em; margin-right: 0.2em; }
+  footer .sun span + span { margin-left: 0.9rem; }
+  footer .credit { color: var(--faint); letter-spacing: 0.02em; }
+</style>
+</head>
+<body>
+
+<!-- Icon set: plain inline SVG, no external requests. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="g-sun">
+      <circle cx="32" cy="32" r="11" fill="#ffcf4a"/>
+      <g stroke="#ffcf4a" stroke-width="3.5" stroke-linecap="round">
+        <line x1="32" y1="9" x2="32" y2="15"/><line x1="32" y1="49" x2="32" y2="55"/>
+        <line x1="9" y1="32" x2="15" y2="32"/><line x1="49" y1="32" x2="55" y2="32"/>
+        <line x1="15.7" y1="15.7" x2="20" y2="20"/><line x1="44" y1="44" x2="48.3" y2="48.3"/>
+        <line x1="48.3" y1="15.7" x2="44" y2="20"/><line x1="15.7" y1="48.3" x2="20" y2="44"/>
+      </g>
+    </g>
+    <g id="g-moon">
+      <path d="M38 10 A22 22 0 1 0 54 42 A17 17 0 0 1 38 10 Z" fill="#f3ecc8"/>
+    </g>
+    <g id="g-cloud">
+      <path d="M18 46 A8 8 0 0 1 17 30.1 A12 12 0 0 1 40 26 A8 8 0 0 1 48 34 A6 6 0 0 1 48 46 Z"
+            fill="#eaf0f7" stroke="#b9c7d8" stroke-width="2" stroke-linejoin="round"/>
+    </g>
+  </defs>
+
+  <symbol id="i-sun" viewBox="0 0 64 64"><use href="#g-sun"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 64 64"><use href="#g-moon"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 64 64"><use href="#g-cloud"/></symbol>
+  <symbol id="i-partly" viewBox="0 0 64 64">
+    <use href="#g-sun" transform="translate(16 -8) scale(0.78)"/>
+    <use href="#g-cloud" transform="translate(-3 8) scale(0.95)"/>
+  </symbol>
+  <symbol id="i-partly-night" viewBox="0 0 64 64">
+    <use href="#g-moon" transform="translate(20 -4) scale(0.62)"/>
+    <use href="#g-cloud" transform="translate(-3 8) scale(0.95)"/>
+  </symbol>
+  <symbol id="i-mostly" viewBox="0 0 64 64">
+    <use href="#g-sun" transform="translate(24 -10) scale(0.6)"/>
+    <use href="#g-cloud" transform="translate(-2 6) scale(1.02)"/>
+  </symbol>
+  <symbol id="i-mostly-night" viewBox="0 0 64 64">
+    <use href="#g-moon" transform="translate(26 -6) scale(0.5)"/>
+    <use href="#g-cloud" transform="translate(-2 6) scale(1.02)"/>
+  </symbol>
+  <symbol id="i-rain" viewBox="0 0 64 64">
+    <use href="#g-cloud" transform="translate(0 -8)"/>
+    <g stroke="#7cc3ff" stroke-width="3.2" stroke-linecap="round">
+      <line x1="25" y1="46" x2="22" y2="56"/><line x1="34" y1="46" x2="31" y2="56"/><line x1="43" y1="46" x2="40" y2="56"/>
+    </g>
+  </symbol>
+  <symbol id="i-snow" viewBox="0 0 64 64">
+    <use href="#g-cloud" transform="translate(0 -8)"/>
+    <g stroke="#ffffff" stroke-width="2.2" stroke-linecap="round">
+      <line x1="21" y1="51" x2="27" y2="51"/><line x1="22.5" y1="48.4" x2="25.5" y2="53.6"/><line x1="22.5" y1="53.6" x2="25.5" y2="48.4"/>
+      <line x1="31" y1="55" x2="37" y2="55"/><line x1="32.5" y1="52.4" x2="35.5" y2="57.6"/><line x1="32.5" y1="57.6" x2="35.5" y2="52.4"/>
+      <line x1="40" y1="50" x2="46" y2="50"/><line x1="41.5" y1="47.4" x2="44.5" y2="52.6"/><line x1="41.5" y1="52.6" x2="44.5" y2="47.4"/>
+    </g>
+  </symbol>
+  <symbol id="i-mix" viewBox="0 0 64 64">
+    <use href="#g-cloud" transform="translate(0 -8)"/>
+    <g stroke="#7cc3ff" stroke-width="3.2" stroke-linecap="round">
+      <line x1="25" y1="46" x2="22" y2="56"/><line x1="43" y1="46" x2="40" y2="56"/>
+    </g>
+    <g stroke="#ffffff" stroke-width="2.2" stroke-linecap="round">
+      <line x1="30" y1="52" x2="36" y2="52"/><line x1="31.5" y1="49.4" x2="34.5" y2="54.6"/><line x1="31.5" y1="54.6" x2="34.5" y2="49.4"/>
+    </g>
+  </symbol>
+  <symbol id="i-thunder" viewBox="0 0 64 64">
+    <use href="#g-cloud" transform="translate(0 -10)"/>
+    <path d="M35 38 L26 52 L33 52 L30 62 L41 46 L34 46 L37 38 Z" fill="#ffd04a"/>
+    <g stroke="#7cc3ff" stroke-width="3" stroke-linecap="round">
+      <line x1="22" y1="44" x2="20" y2="51"/><line x1="46" y1="44" x2="44" y2="51"/>
+    </g>
+  </symbol>
+  <symbol id="i-fog" viewBox="0 0 64 64">
+    <use href="#g-cloud" transform="translate(0 -10)"/>
+    <g stroke="#c9d4e1" stroke-width="3" stroke-linecap="round">
+      <line x1="16" y1="46" x2="48" y2="46"/><line x1="20" y1="53" x2="44" y2="53"/><line x1="24" y1="60" x2="40" y2="60"/>
+    </g>
+  </symbol>
+  <symbol id="i-drop" viewBox="0 0 24 24">
+    <path d="M12 2 C12 2 5 10.5 5 15 A7 7 0 0 0 19 15 C19 10.5 12 2 12 2 Z" fill="#9fd3ff"/>
+  </symbol>
+  <symbol id="i-sunrise" viewBox="0 0 24 24">
+    <g stroke="#ffcf4a" stroke-width="2" stroke-linecap="round" fill="none">
+      <path d="M5 17 A7 7 0 0 1 19 17"/><line x1="2" y1="21" x2="22" y2="21"/>
+      <line x1="12" y1="3" x2="12" y2="8"/><polyline points="9,6 12,3 15,6"/>
+    </g>
+  </symbol>
+  <symbol id="i-sunset" viewBox="0 0 24 24">
+    <g stroke="#ffa94d" stroke-width="2" stroke-linecap="round" fill="none">
+      <path d="M5 17 A7 7 0 0 1 19 17"/><line x1="2" y1="21" x2="22" y2="21"/>
+      <line x1="12" y1="3" x2="12" y2="8"/><polyline points="9,5 12,8 15,5"/>
+    </g>
+  </symbol>
+  <symbol id="t-up" viewBox="0 0 10 10"><polygon points="5,1 9.5,8.5 0.5,8.5"/></symbol>
+  <symbol id="t-down" viewBox="0 0 10 10"><polygon points="5,9 9.5,1.5 0.5,1.5"/></symbol>
+  <symbol id="t-steady" viewBox="0 0 10 10"><polygon points="1,2 9,5 1,8"/></symbol>
+</svg>
+
+<main class="panel" id="panel">
+  <header>
+    <div class="brand" id="brand">Bridgeview Harbour Marina</div>
+    <div class="sub">
+      <span id="place">Port Henry, NY &middot; Lake Champlain</span>
+      <span id="updated">&nbsp;</span>
+    </div>
+  </header>
+
+  <div class="alerts" id="alerts" hidden></div>
+
+  <section class="now">
+    <svg class="now-icon" aria-hidden="true"><use id="now-icon" href="#i-sun"/></svg>
+    <div>
+      <div class="temp"><span id="temp" class="na">--</span><span class="unit">&deg;F</span></div>
+      <div class="cond" id="cond">&nbsp;</div>
+    </div>
+    <div class="now-meta">
+      <div><span class="k">Feels like</span><span id="feels" class="na">--&deg;</span></div>
+      <div><span class="k">Humidity</span><span id="hum" class="na">--%</span></div>
+      <div><span class="k">Dew point</span><span id="dew" class="na">--&deg;</span></div>
+    </div>
+  </section>
+
+  <section class="wind">
+    <svg class="compass" viewBox="0 0 100 100" aria-hidden="true">
+      <circle class="ring" cx="50" cy="50" r="44"/>
+      <line class="tick" x1="50" y1="6" x2="50" y2="14"/>
+      <line class="tick" x1="50" y1="86" x2="50" y2="94"/>
+      <line class="tick" x1="6" y1="50" x2="14" y2="50"/>
+      <line class="tick" x1="86" y1="50" x2="94" y2="50"/>
+      <text x="50" y="27">N</text>
+      <text x="50" y="80">S</text>
+      <text x="23" y="54.5">W</text>
+      <text x="77" y="54.5">E</text>
+      <g id="arrow" transform="rotate(0 50 50)">
+        <polygon class="arrow" points="50,22 40,42 48,42 48,74 52,74 52,42 60,42"/>
+      </g>
+      <circle class="hub" cx="50" cy="50" r="3"/>
+    </svg>
+    <div>
+      <div class="label">Wind</div>
+      <div class="wind-val"><span class="dir" id="wdir">&ndash;</span><span id="wspd" class="na">--</span><span class="unit">kt</span></div>
+      <div class="wind-sub"><span id="wmph">-- mph</span> &middot; gusts <b id="wgust">--</b> kt</div>
+    </div>
+    <div class="stats">
+      <div>
+        <div class="label">Barometer</div>
+        <div class="v"><span id="baro" class="na">--.--</span><span class="unit">in</span><svg class="trend steady" id="btrend" aria-hidden="true"><use href="#t-steady"/></svg></div>
+      </div>
+      <div>
+        <div class="label">Rain today</div>
+        <div class="v"><span id="rain" class="na">-.--</span><span class="unit">in</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="lake">
+    <div class="sec-title" id="lake-title">Lake Champlain</div>
+    <div class="lake-grid">
+      <div><div class="label">Water temp</div><div class="v"><span id="wtemp" class="na">--</span><span class="unit">&deg;F</span></div></div>
+      <div><div class="label">Lake level</div><div class="v"><span id="level" class="na">--.-</span><span class="unit">ft</span></div></div>
+      <div><div class="label">Waves now</div><div class="v small" id="waves">&ndash;</div></div>
+    </div>
+    <div class="lake-fc" id="lake-fc"></div>
+  </section>
+
+  <section class="fc">
+    <div class="sec-title">Forecast</div>
+    <div class="days" id="days"></div>
+  </section>
+
+  <footer>
+    <div class="sun">
+      <span><svg aria-hidden="true"><use href="#i-sunrise"/></svg><span id="sunrise">--</span></span>
+      <span><svg aria-hidden="true"><use href="#i-sunset"/></svg><span id="sunset">--</span></span>
+    </div>
+    <div class="credit">Marina station &middot; NWS Burlington &middot; USGS</div>
+  </footer>
+</main>
+
+<script>
+  // The Worker injects the latest conditions here so the first paint has data.
+  window.__INITIAL__ = /*__DATA__*/null;
+</script>
+<script>
+(function () {
+  'use strict';
+
+  var REFRESH_MS = 3 * 60 * 1000;   // poll /api/conditions every 3 minutes
+  var STALE_MIN = 30;               // flag station data older than this
+  var TZ = 'America/New_York';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var isNum = function (v) { return typeof v === 'number' && isFinite(v); };
+  var COMPASS = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+  var DIRS = { north:'N', northeast:'NE', east:'E', southeast:'SE', south:'S', southwest:'SW', west:'W', northwest:'NW' };
+
+  function compass(deg) {
+    if (!isNum(deg)) return null;
+    return COMPASS[Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
+  }
+  function setText(id, text, na) {
+    var el = $(id); if (!el) return;
+    el.textContent = text;
+    if (na) el.classList.add('na'); else el.classList.remove('na');
+  }
+  function val(id, v, suffix, places) {
+    if (isNum(v)) setText(id, (places ? v.toFixed(places) : String(Math.round(v))) + (suffix || ''), false);
+    else setText(id, '--' + (suffix || ''), true);
+  }
+  function fmtTime(iso) {
+    if (!iso) return null;
+    try {
+      return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ });
+    } catch (e) {
+      var d = new Date(iso); var h = d.getHours(); var m = d.getMinutes();
+      return ((h % 12) || 12) + ':' + (m < 10 ? '0' : '') + m + (h < 12 ? ' AM' : ' PM');
+    }
+  }
+  function shortRange(s) { // "9 to 24 mph" -> "9–24"
+    if (!s) return '';
+    return s.replace(/\s*mph/i, '').replace(/(\d+)\s+to\s+(\d+)/, '$1–$2');
+  }
+  function compressWind(s) {
+    if (!s) return null;
+    var t = s;
+    t = t.replace(/\b(North|Northeast|East|Southeast|South|Southwest|West|Northwest)\b\s+winds?/gi, function (m, d) { return DIRS[d.toLowerCase()] || d; });
+    t = t.replace(/\blight and variable winds?\b/i, 'Light & variable');
+    t = t.replace(/\bvariable winds?\b/i, 'Variable');
+    t = t.replace(/\bwinds?\b/gi, '');
+    t = t.replace(/\bknots?\b/gi, 'kt');
+    t = t.replace(/(\d+)\s+to\s+(\d+)/g, '$1–$2');
+    t = t.replace(/\bless than\s+(\d+)/gi, '<$1');
+    t = t.replace(/\b(\d+)\s*kt or less\b/gi, '≤$1 kt');
+    t = t.replace(/\b(becoming|increasing to|diminishing to|shifting to|rising to|decreasing to)\b/gi, '→');
+    t = t.replace(/\bthen\b/gi, ', then');
+    return t.replace(/,\s*\u2192/g, ' \u2192').replace(/\s+,/g, ',').replace(/,\s*,/g, ',').replace(/\s+/g, ' ').trim();
+  }
+  var nb = function (s) { return s ? s.replace(/ /g, '\u00a0') : s; }; // no line breaks inside a token
+  function shortTitle(t) {
+    if (!t) return '';
+    if (/^this afternoon$/i.test(t)) return 'Today';
+    if (/^rest of /i.test(t)) t = t.replace(/^rest of /i, '');
+    if (/^this /i.test(t)) t = t.replace(/^this /i, '');
+    var m = t.match(/^(\w{3})\w* (Night|Evening|Morning|Afternoon)$/i);
+    if (m) return m[1] + ' ' + m[2];
+    return t;
+  }
+  function compressWaves(s) {
+    if (!s) return null;
+    var t = s.replace(/^waves\s*/i, '');
+    t = t.replace(/(\d+)\s+foot or less/gi, '≤$1 ft');
+    t = t.replace(/(\d+)\s+to\s+(\d+)\s+feet/gi, '$1–$2 ft');
+    t = t.replace(/(\d+)\s+(feet|foot)/gi, '$1 ft');
+    t = t.replace(/\b(building to|subsiding to|increasing to|diminishing to|becoming)\b/gi, '→');
+    t = t.replace(/\bthen\b/gi, ', then');
+    return t.replace(/,\s*\u2192/g, ' \u2192').replace(/\s+,/g, ',').replace(/\s+/g, ' ').trim();
+  }
+
+  // NWS icon code -> local symbol id
+  function iconFor(icon, isDay) {
+    var day = icon ? icon.period !== 'night' : isDay !== false;
+    var code = (icon && icon.code) || 'skc';
+    code = code.replace(/^wind_/, '');
+    if (/^(skc|hot|cold)$/.test(code)) return day ? 'i-sun' : 'i-moon';
+    if (/^(few|sct)$/.test(code)) return day ? 'i-partly' : 'i-partly-night';
+    if (code === 'bkn') return day ? 'i-mostly' : 'i-mostly-night';
+    if (code === 'ovc') return 'i-cloud';
+    if (/tsra|hurricane|tropical|tornado/.test(code)) return 'i-thunder';
+    if (/snow_sleet|rain_snow|rain_sleet|sleet|fzra|snow_fzra/.test(code)) return 'i-mix';
+    if (/snow|blizzard/.test(code)) return 'i-snow';
+    if (/rain/.test(code)) return 'i-rain';
+    if (/fog|haze|smoke|dust/.test(code)) return 'i-fog';
+    return day ? 'i-partly' : 'i-partly-night';
+  }
+  function useIcon(useEl, id) {
+    useEl.setAttribute('href', '#' + id);
+    useEl.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '#' + id);
+  }
+
+  function render(d) {
+    if (!d) return;
+    var st = d.station, fc = d.forecast, lk = d.lake, lf = d.lakeForecast, sun = d.sun || {};
+    var now = fc && fc.now;
+    var isDay = sun.isDay !== false;
+
+    // header: observation time + staleness
+    var updatedEl = $('updated');
+    var obsIso = st && st.observedAt;
+    var obsLabel = (st && st.observedAtLocal) || fmtTime(obsIso) || d.generatedAtLocal || fmtTime(d.generatedAt);
+    var stale = false;
+    if (obsIso) stale = (Date.now() - new Date(obsIso).getTime()) > STALE_MIN * 60000;
+    updatedEl.textContent = (st ? 'Updated ' : 'Station offline · ') + (obsLabel || '');
+    updatedEl.className = (stale || !st) ? 'stale' : '';
+
+    // alerts
+    var al = $('alerts'); al.innerHTML = '';
+    var alerts = (d.alerts || []).slice(0, 2);
+    alerts.forEach(function (a) {
+      var div = document.createElement('div');
+      div.className = 'alert' + (/Extreme|Severe/.test(a.severity || '') ? ' danger' : '');
+      div.textContent = a.event || 'Weather alert';
+      if (a.endsLocal || a.ends) {
+        var s = document.createElement('small');
+        s.textContent = 'in effect until ' + (a.endsLocal || fmtTime(a.ends));
+        div.appendChild(s);
+      }
+      al.appendChild(div);
+    });
+    al.hidden = alerts.length === 0;
+
+    // current conditions: temperature from the marina station, sky from NWS
+    useIcon($('now-icon'), iconFor(now && now.icon, isDay));
+    $('cond').textContent = (now && now.short) || '';
+    if (st) {
+      val('temp', st.tempF);
+      val('feels', st.feelsLikeF, '°');
+      val('hum', st.humidity, '%');
+      val('dew', st.dewPointF, '°');
+    } else {
+      // fall back to the NWS forecast period temperature
+      val('temp', now ? now.tempF : null);
+      val('feels', null, '°'); val('hum', null, '%'); val('dew', null, '°');
+    }
+
+    // wind: station first, USGS gauge as backup
+    var wMph = st && isNum(st.windMph) ? st.windMph : (lk && isNum(lk.windMph) ? lk.windMph : null);
+    var wDir = st && isNum(st.windDir) ? st.windDir : (lk && isNum(lk.windDir) ? lk.windDir : null);
+    var gMph = st && isNum(st.windGustMph) ? st.windGustMph : (lk && isNum(lk.windGustMph) ? lk.windGustMph : null);
+    var kt = function (mph) { return isNum(mph) ? mph * 0.868976 : null; };
+    var calm = isNum(wMph) && wMph < 1;
+    $('wdir').textContent = calm ? 'Calm' : (compass(wDir) || '–');
+    if (calm) { setText('wspd', '', false); } else { val('wspd', kt(wMph)); }
+    setText('wmph', isNum(wMph) ? Math.round(wMph) + ' mph' : '-- mph', !isNum(wMph));
+    val('wgust', kt(gMph));
+    var arrow = $('arrow');
+    if (isNum(wDir) && !calm) {
+      arrow.setAttribute('transform', 'rotate(' + Math.round(wDir + 180) + ' 50 50)');
+      arrow.style.opacity = '1';
+    } else {
+      arrow.style.opacity = '0.25';
+    }
+
+    // barometer + rain
+    val('baro', st ? st.pressureIn : null, '', 2);
+    var tr = st ? st.pressureTrend : null;
+    var btrend = $('btrend'); var tcls = 'steady';
+    if (isNum(tr)) { if (tr >= 0.02) tcls = 'up'; else if (tr <= -0.02) tcls = 'down'; }
+    btrend.setAttribute('class', 'trend ' + tcls);
+    useIcon(btrend.firstElementChild, 't-' + tcls);
+    val('rain', st ? st.rainTodayIn : null, '', 2);
+
+    // lake
+    val('wtemp', lk ? lk.waterTempF : null);
+    val('level', lk ? lk.levelFt : null, '', 1);
+    var periods = (lf && lf.periods) || [];
+    var wavesNow = periods.length ? compressWaves(periods[0].waves) : null;
+    setText('waves', wavesNow || '–', !wavesNow);
+    var lfEl = $('lake-fc'); lfEl.innerHTML = '';
+    periods.slice(0, 2).forEach(function (p) {
+      var row = document.createElement('div'); row.className = 'row';
+      var when = document.createElement('div'); when.className = 'when'; when.textContent = shortTitle(p.title);
+      var what = document.createElement('div'); what.className = 'what';
+      var b = document.createElement('b'); b.textContent = nb(compressWind(p.wind)) || '';
+      what.appendChild(b);
+      var extra = [];
+      if (p.sky) extra.push(p.sky);
+      var wv = compressWaves(p.waves); if (wv) extra.push(nb('waves ' + wv));
+      if (extra.length) {
+        var sp = document.createElement('span'); sp.textContent = ' · ' + extra.join(' · ');
+        what.appendChild(sp);
+      }
+      row.appendChild(when); row.appendChild(what); lfEl.appendChild(row);
+    });
+    if (lf && lf.area) $('lake-title').textContent = 'Lake Champlain · ' + lf.area.replace(/ of Lake Champlain/i, '');
+
+    // daily forecast (4 columns)
+    var daysEl = $('days'); daysEl.innerHTML = '';
+    var days = (fc && fc.days) || [];
+    days.slice(0, 4).forEach(function (day) {
+      var col = document.createElement('div'); col.className = 'day';
+      var dn = document.createElement('div'); dn.className = 'dname'; dn.textContent = day.label || '';
+      var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      var use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      useIcon(use, iconFor(day.icon, true)); svg.appendChild(use);
+      var hilo = document.createElement('div'); hilo.className = 'hilo';
+      hilo.innerHTML = (isNum(day.hiF) ? Math.round(day.hiF) + '°' : '<span class="lo">–</span>') +
+        ' <span class="lo">' + (isNum(day.loF) ? Math.round(day.loF) + '°' : '–') + '</span>';
+      var dw = document.createElement('div'); dw.className = 'dwind';
+      dw.textContent = ((day.windDir || '') + ' ' + shortRange(day.windSpeed)).trim() + (day.windSpeed ? ' mph' : '');
+      var pop = document.createElement('div'); pop.className = 'pop' + (isNum(day.pop) && day.pop >= 10 ? '' : ' zero');
+      pop.innerHTML = '<svg aria-hidden="true"><use href="#i-drop"/></svg>' + (isNum(day.pop) ? Math.round(day.pop) + '%' : '');
+      col.appendChild(dn); col.appendChild(svg); col.appendChild(hilo); col.appendChild(dw); col.appendChild(pop);
+      daysEl.appendChild(col);
+    });
+
+    // sun
+    setText('sunrise', sun.sunriseLocal || fmtTime(sun.sunrise) || '--', !sun.sunrise);
+    setText('sunset', sun.sunsetLocal || fmtTime(sun.sunset) || '--', !sun.sunset);
+
+    fitToViewport();
+  }
+
+  // Everything is sized in rem, so shrinking the root font size shrinks the whole
+  // panel uniformly until it fits the box CamOverlay gives us.
+  function fitToViewport() {
+    var root = document.documentElement, panel = $('panel');
+    root.style.fontSize = '';
+    var base = parseFloat(getComputedStyle(root).fontSize);
+    var avail = window.innerHeight;
+    for (var i = 0; i < 4; i++) {
+      var need = panel.scrollHeight;
+      if (need <= avail) break;
+      base = base * (avail / need) * 0.995;
+      root.style.fontSize = base + 'px';
+    }
+  }
+  window.addEventListener('resize', fitToViewport);
+
+  var current = window.__INITIAL__ || null;
+  render(current);
+  window.renderOverlay = render; // handy for testing in a desktop browser console
+
+  function refresh() {
+    var url = '/api/conditions?t=' + Date.now();
+    var done = function (data) { if (data && !data.error) { current = data; render(data); } };
+    if (window.fetch) {
+      fetch(url, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(done).catch(function () {});
+    } else {
+      var x = new XMLHttpRequest(); x.open('GET', url, true);
+      x.onload = function () { try { done(JSON.parse(x.responseText)); } catch (e) {} };
+      x.send();
+    }
+  }
+  if (!current) refresh();
+  setInterval(refresh, REFRESH_MS);
+})();
+</script>
+</body>
+</html>

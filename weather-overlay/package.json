@@ -1,0 +1,15 @@
+{
+  "name": "bvh-weather-overlay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lake Champlain weather + Davis station overlay page for the Bridgeview Harbour webcam (CamOverlay HTML Overlay)",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "tail": "wrangler tail"
+  },
+  "devDependencies": {
+    "wrangler": "^4.87.0"
+  }
+}

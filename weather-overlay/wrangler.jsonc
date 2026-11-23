@@ -1,0 +1,30 @@
+// Cloudflare Worker config for the Bridgeview Harbour webcam weather overlay.
+// Deploy with:  wrangler deploy   (run from this folder)
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bvh-weather-overlay",
+  "main": "src/index.js",
+  "compatibility_date": "2025-09-01",
+  "account_id": "82feb78098002aa35180a391e3697ec1",
+
+  // Static files (the overlay page) live in ./public. The Worker runs first for
+  // "/" so it can inject the current conditions into the page before the camera
+  // takes its first screenshot, and for /api/* so JSON is served by the Worker.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "run_worker_first": ["/", "/index.html", "/api/*"]
+  },
+
+  "vars": {
+    "WEATHERLINK_STATION_ID": "116112"
+  },
+
+  // Secrets (set once with `wrangler secret put <NAME>`, never commit them):
+  //   WEATHERLINK_API_KEY     - WeatherLink v2 API key    (weatherlink.com > Account > API Key v2)
+  //   WEATHERLINK_API_SECRET  - WeatherLink v2 API secret
+  // For local `wrangler dev`, copy .dev.vars.example to .dev.vars and fill them in.
+
+  "observability": { "enabled": true }
+}
